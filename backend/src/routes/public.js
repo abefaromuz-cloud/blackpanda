@@ -31,6 +31,26 @@ router.get('/bot/stock', checkBotKey, async (req, res) => {
   } catch (err) { res.status(500).json({ error: 'Внутренняя ошибка сервера' }); }
 });
 
+// Публичный каталог для сайта — без авторизации. Только модели с включённой публикацией
+// (public_share_enabled), не из архива. Без себестоимости и внутренних полей.
+router.get('/laptops', async (req, res) => {
+  try {
+    const rateRes = await pool.query('SELECT rate FROM settings WHERE id=1');
+    const rate = Number(rateRes.rows[0]?.rate || 0);
+    const result = await pool.query(`
+      SELECT l.id, l.brand, l.series, l.cpu, l.ram, l.gpu, l.storage, l.color, l.screen, l.touch,
+        l.refresh_rate, l.screen_type, l.keyboard_backlight, l.keyboard_layout,
+        l.image_url, l.price_sell_cny,
+        COUNT(s.id) FILTER (WHERE s.status_id IN (SELECT label FROM lib_statuses WHERE counts_as='instock')) AS in_stock
+      FROM laptops l LEFT JOIN serials s ON s.laptop_id = l.id
+      WHERE l.is_archived = false AND l.public_share_enabled = true
+      GROUP BY l.id
+      ORDER BY l.brand, l.series
+    `);
+    res.json({ rate, laptops: result.rows });
+  } catch (err) { res.status(500).json({ error: 'Внутренняя ошибка сервера' }); }
+});
+
 // Публичная карточка модели — без авторизации, минимум данных (без себестоимости и внутренних полей)
 router.get('/laptops/:id', async (req, res) => {
   try {
