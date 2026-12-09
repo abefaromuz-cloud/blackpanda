@@ -12,6 +12,9 @@ const PAYMENT_LABEL = {
   full: 'Полностью', partial: 'Частично (в долг)', split: 'Наличные + перевод', balance: 'С баланса клиента',
 };
 
+const RECENT_LIMIT = 20;
+const PAGE_SIZE = 30;
+
 export default function Sales() {
   const [sales, setSales] = useState([]);
   const [clients, setClients] = useState([]);
@@ -19,6 +22,8 @@ export default function Sales() {
   const [dateTo, setDateTo] = useState(() => sessionStorage.getItem('bp_sales_to') || '');
   const [clientFilter, setClientFilter] = useState(() => sessionStorage.getItem('bp_sales_client') || '');
   const [expanded, setExpanded] = useState({});
+  const [showHistory, setShowHistory] = useState(false);
+  const [page, setPage] = useState(1);
   const { t } = useLang();
   const tt = useTT();
   const { can } = useAuth();
@@ -32,6 +37,7 @@ export default function Sales() {
   useEffect(() => { sessionStorage.setItem('bp_sales_from', dateFrom); }, [dateFrom]);
   useEffect(() => { sessionStorage.setItem('bp_sales_to', dateTo); }, [dateTo]);
   useEffect(() => { sessionStorage.setItem('bp_sales_client', clientFilter); }, [clientFilter]);
+  useEffect(() => { setPage(1); }, [dateFrom, dateTo, clientFilter, showHistory]);
 
   const filtered = useMemo(() => {
     return sales.filter(s => {
@@ -41,6 +47,22 @@ export default function Sales() {
       return true;
     });
   }, [sales, dateFrom, dateTo, clientFilter]);
+
+  // Главная: 20 последних продаж без фильтров. История: все продажи с фильтрами, по 30 на странице.
+  const recent = useMemo(() => sales.slice(0, RECENT_LIMIT), [sales]);
+  const list = showHistory ? filtered : recent;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const visible = showHistory ? filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE) : recent;
+
+  const pageNumbers = useMemo(() => {
+    const nums = [];
+    for (let p = 1; p <= totalPages; p++) {
+      if (p === 1 || p === totalPages || Math.abs(p - currentPage) <= 2) nums.push(p);
+      else if (nums[nums.length - 1] !== '…') nums.push('…');
+    }
+    return nums;
+  }, [totalPages, currentPage]);
 
   function toggle(id) { setExpanded(e => ({ ...e, [id]: !e[id] })); }
 
@@ -86,7 +108,7 @@ export default function Sales() {
   // Разворачиваем продажи в построчный вид для экспорта (одна строка = одна позиция/серийник)
   function buildRows() {
     const rows = [];
-    filtered.forEach(s => {
+    list.forEach(s => {
       (s.items || []).forEach(it => {
         const serials = it.serials && it.serials.length ? it.serials : [null];
         serials.forEach(sn => {
@@ -134,9 +156,9 @@ export default function Sales() {
     exportToExcel({ filename: `BlackPanda_Sales_${new Date().toISOString().slice(0, 10)}.xls`, sheetName: tt('Продажи'), title: t('sales'), columns: COLUMNS, rows: buildRows() });
   }
   function doExportPdf() {
-    const totalRub = filtered.reduce((s, x) => s + Number(x.total_rub), 0);
+    const totalRub = list.reduce((s, x) => s + Number(x.total_rub), 0);
     exportToPdf({
-      title: t('sales'), subtitle: `${dateFrom || '…'} — ${dateTo || '…'}`, columns: COLUMNS, rows: buildRows(),
+      title: t('sales'), subtitle: showHistory ? `${dateFrom || '…'} — ${dateTo || '…'}` : '', columns: COLUMNS, rows: buildRows(),
       footerRow: ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', tt('ИТОГО'), Math.round(totalRub).toLocaleString('ru-RU'), '', ''],
     });
   }
@@ -144,36 +166,44 @@ export default function Sales() {
   return (
     <div>
       <div className="flex justify-between items-center mb-5 flex-wrap gap-2">
-        <h1 className="text-2xl font-black">{t('sales')} <span className="text-text3 text-sm font-normal">({filtered.length})</span></h1>
+        <h1 className="text-2xl font-black">
+          {showHistory ? tt('История продаж') : t('sales')}{' '}
+          <span className="text-text3 text-sm font-normal">({showHistory ? filtered.length : recent.length})</span>
+        </h1>
         <div className="flex gap-2">
+          {showHistory
+            ? <button className="btn btn-secondary btn-sm" onClick={() => setShowHistory(false)}>← {tt('Назад к последним продажам')}</button>
+            : <button className="btn btn-secondary btn-sm" onClick={() => setShowHistory(true)}>📜 {tt('Открыть историю продаж')}</button>}
           <button className="btn btn-secondary btn-sm" onClick={doExportExcel}>📊 Excel</button>
           <button className="btn btn-secondary btn-sm" onClick={doExportPdf}>🖨️ PDF</button>
         </div>
       </div>
 
-      <div className="card mb-4 flex flex-wrap gap-2 items-end">
-        <div className="min-w-[150px]">
-          <label className="block text-[11px] text-text2 font-bold uppercase mb-1">{t('date')} {tt('от')}</label>
-          <input className="inp" type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+      {showHistory && (
+        <div className="card mb-4 flex flex-wrap gap-2 items-end">
+          <div className="min-w-[150px]">
+            <label className="block text-[11px] text-text2 font-bold uppercase mb-1">{t('date')} {tt('от')}</label>
+            <input className="inp" type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+          </div>
+          <div className="min-w-[150px]">
+            <label className="block text-[11px] text-text2 font-bold uppercase mb-1">{t('date')} {tt('до')}</label>
+            <input className="inp" type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} />
+          </div>
+          <div className="flex-1 min-w-[160px]">
+            <label className="block text-[11px] text-text2 font-bold uppercase mb-1">{t('client')}</label>
+            <select className="inp" value={clientFilter} onChange={e => setClientFilter(e.target.value)}>
+              <option value="">{tt('Все клиенты')}</option>
+              {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+          {(dateFrom || dateTo || clientFilter) && (
+            <button className="btn btn-danger btn-sm" onClick={() => { setDateFrom(''); setDateTo(''); setClientFilter(''); }}>✕ {tt('Сбросить')}</button>
+          )}
         </div>
-        <div className="min-w-[150px]">
-          <label className="block text-[11px] text-text2 font-bold uppercase mb-1">{t('date')} {tt('до')}</label>
-          <input className="inp" type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} />
-        </div>
-        <div className="flex-1 min-w-[160px]">
-          <label className="block text-[11px] text-text2 font-bold uppercase mb-1">{t('client')}</label>
-          <select className="inp" value={clientFilter} onChange={e => setClientFilter(e.target.value)}>
-            <option value="">{tt('Все клиенты')}</option>
-            {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </div>
-        {(dateFrom || dateTo || clientFilter) && (
-          <button className="btn btn-danger btn-sm" onClick={() => { setDateFrom(''); setDateTo(''); setClientFilter(''); }}>✕ {tt('Сбросить')}</button>
-        )}
-      </div>
+      )}
 
       <div className="space-y-3">
-        {filtered.map(s => {
+        {visible.map(s => {
           const status = saleStatus(s);
           const isOpen = !!expanded[s.id];
           const totalQty = s.items.reduce((n, it) => n + it.qty, 0);
@@ -248,8 +278,18 @@ export default function Sales() {
             </div>
           );
         })}
-        {!filtered.length && <div className="card text-center text-text3 py-6">—</div>}
+        {!visible.length && <div className="card text-center text-text3 py-6">—</div>}
       </div>
+
+      {showHistory && totalPages > 1 && (
+        <div className="flex justify-center items-center gap-1.5 flex-wrap mt-5">
+          <button className="btn btn-secondary btn-sm" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>←</button>
+          {pageNumbers.map((p, i) => p === '…'
+            ? <span key={`dots${i}`} className="text-text3 px-1">…</span>
+            : <button key={p} className={`btn btn-sm ${p === currentPage ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setPage(p)}>{p}</button>)}
+          <button className="btn btn-secondary btn-sm" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>→</button>
+        </div>
+      )}
     </div>
   );
 }
